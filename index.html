@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#08111f">
+  <title>Slither Arena</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <canvas id="game"></canvas>
+    <div id="hud" class="hidden">
+      <div class="hud-left"><div class="pill">Длина <b id="length">10</b></div><div class="pill">Место <b id="rank">1</b></div></div>
+      <div id="leaderboard" class="panel"><h3>Лидеры</h3><ol id="leaders"></ol></div>
+      <div id="boostHint">Удерживай для ускорения</div>
+      <button id="pauseBtn" aria-label="Пауза">Ⅱ</button>
+    </div>
+    <section id="menu" class="overlay">
+      <div class="menu-card">
+        <div class="eyebrow">АРЕНА · ОДИНОЧНЫЙ РЕЖИМ</div>
+        <h1>SLITHER<span>ARENA</span></h1>
+        <p class="subtitle">Собирай энергию. Расти. Не сталкивайся.</p>
+        <label for="nickname">Имя игрока</label>
+        <input id="nickname" maxlength="16" value="Игрок" autocomplete="off">
+        <label for="skin">Оформление змейки</label>
+        <select id="skin">
+          <option value="neon">Неоновый градиент</option>
+          <option value="ocean">Океан</option>
+          <option value="sunset">Закат</option>
+          <option value="toxic">Токсичный</option>
+        </select>
+        <button id="playBtn" class="primary">ИГРАТЬ</button>
+        <div class="menu-foot">Управление: мышь / палец · Ускорение: удержание</div>
+      </div>
+    </section>
+    <section id="pause" class="overlay hidden">
+      <div class="menu-card compact"><h2>Пауза</h2><p>Арена подождёт. Даже ботам иногда нужен перерыв.</p><button id="resumeBtn" class="primary">ПРОДОЛЖИТЬ</button><button id="quitBtn" class="secondary">В ГЛАВНОЕ МЕНЮ</button></div>
+    </section>
+    <section id="gameover" class="overlay hidden">
+      <div class="menu-card compact"><div class="eyebrow">ИГРА ОКОНЧЕНА</div><h2>Змейка выбыла</h2><p>Твоя длина: <b id="finalLength">10</b></p><button id="againBtn" class="primary">ЕЩЁ РАЗ</button><button id="menuBtn" class="secondary">В ГЛАВНОЕ МЕНЮ</button></div>
+    </section>
+    <div id="touchBoost" class="hidden">УСКОРЕНИЕ</div>
+  </main>
+  <script src="game.js"></script>
+</body>
+</html>
