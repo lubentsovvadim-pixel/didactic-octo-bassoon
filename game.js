@@ -1,86 +1,129 @@
 (() => {
 "use strict";
-const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
+const canvas=document.getElementById("game"),ctx=canvas.getContext("2d",{alpha:false});
 const $=id=>document.getElementById(id);
-const WORLD=3200,FOOD_COUNT=620,BOT_COUNT=13;
-let W=0,H=0,dpr=1,state="menu",player=null,snakes=[],food=[],camera={x:0,y:0},pointer={x:0,y:0,down:false},last=0,raf=0;
-const rand=(a,b)=>a+Math.random()*(b-a),dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-const skins={neon:["#38e8ff","#b56bff"],ocean:["#00c6a7","#1479ff"],sunset:["#ffb347","#ff477e"],toxic:["#b5ff3d","#21c879"]};
-function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=Math.floor(W*dpr);canvas.height=Math.floor(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}
+const WORLD=3600,FOOD_TARGET=520,BOTS=14,STEP=5.5;
+let w=0,h=0,dpr=1,state="menu",player=null,snakes=[],food=[],camera={x:1800,y:1800},last=0,raf=0;
+const input={x:0,y:0,active:false,boost:false,mouseX:0,mouseY:0};
+const palettes={
+ aurora:["#39eaff","#8d78ff","#f4a8ff"],
+ plasma:["#c56cff","#5c72ff","#ff79cf"],
+ ember:["#ffb34e","#ff5e78","#ffe58a"],
+ mint:["#56ffd0","#28a9b9","#b8ff8d"]
+};
+const rand=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const hypot=Math.hypot;
+function resize(){dpr=Math.min(devicePixelRatio||1,2);w=innerWidth;h=innerHeight;canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0)}
 addEventListener("resize",resize);resize();
-function makeSnake(name,x,y,isPlayer=false,skin="neon"){return {name,x,y,angle:rand(0,Math.PI*2),speed:2.05,base:2.05,boost:false,segments:[],length:isPlayer?18:rand(18,34),isPlayer,skin,alive:true,think:0,targetAngle:0,score:0}}
+function angleDiff(a,b){let d=(b-a+Math.PI)%(Math.PI*2);if(d<0)d+=Math.PI*2;return d-Math.PI}
+function wrap(v){return (v+Math.PI*2)%(Math.PI*2)}
+function makeSnake(name,x,y,isPlayer=false,skin="aurora"){
+ const a=rand(0,Math.PI*2),len=isPlayer?24:rand(22,39),s={name,x,y,angle:a,target:a,isPlayer,skin,len,score:0,alive:true,boost:false,speed: isPlayer?145:rand(112,132),trail:[],aiTimer:0,aiTarget:null,personality:rand(0,1),phase:rand(0,Math.PI*2)};
+ for(let i=0;i<len*STEP;i+=STEP)s.trail.push({x:x-Math.cos(a)*i,y:y-Math.sin(a)*i});
+ return s;
+}
 function reset(){
  snakes=[];food=[];
- player=makeSnake($("nickname").value.trim()||"Игрок",WORLD/2,WORLD/2,true,$("skin").value);snakes.push(player);
- for(let i=0;i<BOT_COUNT;i++){let b=makeSnake(["Шустрик","Пиксель","Кобра","Бублик","Неон","Тень","Ракета","Улитка","Гремлин","Вжух","Пончик","Зевс","Кусь"][i],rand(200,WORLD-200),rand(200,WORLD-200),false,["neon","ocean","sunset","toxic"][i%4]);snakes.push(b)}
- for(let i=0;i<FOOD_COUNT;i++)food.push({x:rand(40,WORLD-40),y:rand(40,WORLD-40),r:rand(3,6),c:["#65f6ff","#8dff9d","#ffd36b","#c59aff"][Math.floor(rand(0,4))],v:1});
- for(const s of snakes){s.segments=[];for(let i=0;i<s.length;i++)s.segments.push({x:s.x-Math.cos(s.angle)*i*7,y:s.y-Math.sin(s.angle)*i*7})}
+ player=makeSnake(($("nickname").value.trim()||"Игрок").slice(0,16),WORLD/2,WORLD/2,true,$("skin").value);snakes.push(player);
+ const names=["Пиксель","Кусь","Гремлин","Кобра","Улитка","Неон","Ракета","Тень","Пончик","Зевс","Искра","Бублик","Шторм","Вжух"];
+ for(let i=0;i<BOTS;i++)snakes.push(makeSnake(names[i],rand(250,WORLD-250),rand(250,WORLD-250),false,["aurora","plasma","ember","mint"][i%4]));
+ for(let i=0;i<FOOD_TARGET;i++)spawnFood(rand(45,WORLD-45),rand(45,WORLD-45));
  camera.x=player.x;camera.y=player.y;
 }
-function wrapAngle(a){while(a>Math.PI)a-=Math.PI*2;while(a< -Math.PI)a+=Math.PI*2;return a}
-function addFood(x,y,n=1){for(let i=0;i<n;i++)food.push({x:x+rand(-18,18),y:y+rand(-18,18),r:rand(3,6),c:["#65f6ff","#8dff9d","#ffd36b","#c59aff"][Math.floor(rand(0,4))],v:1})}
-function turn(s,dt){
- if(s.isPlayer){const wx=pointer.x-W/2+camera.x,wy=pointer.y-H/2+camera.y;s.targetAngle=Math.atan2(wy-s.y,wx-s.x)}
- else{
-  s.think-=dt;if(s.think<=0){s.think=rand(.3,1.3);let nearest=null,nd=1e9;for(const f of food){let d=(f.x-s.x)**2+(f.y-s.y)**2;if(d<nd){nd=d;nearest=f}}if(nearest&&Math.random()<.78)s.targetAngle=Math.atan2(nearest.y-s.y,nearest.x-s.x);else s.targetAngle+=rand(-1.6,1.6);
-   // steer away from arena edge
-   if(s.x<220)s.targetAngle=0;if(s.x>WORLD-220)s.targetAngle=Math.PI;if(s.y<220)s.targetAngle=Math.PI/2;if(s.y>WORLD-220)s.targetAngle=-Math.PI/2;
+function spawnFood(x,y,n=1){for(let i=0;i<n;i++)food.push({x:x+rand(-9,9),y:y+rand(-9,9),r:rand(3.2,5.5),color:["#69efff","#8dffad","#ffd078","#d19aff","#ff8acb"][Math.floor(rand(0,5))],pulse:rand(0,6)})}
+function steer(s,dt){
+ if(s.isPlayer){
+  if(input.active){s.target=Math.atan2(input.y,input.x)}
+  else if(!("ontouchstart" in window)){const dx=input.mouseX-w/2,dy=input.mouseY-h/2;if(hypot(dx,dy)>8)s.target=Math.atan2(dy,dx)}
+ }else{
+  s.aiTimer-=dt;
+  if(s.aiTimer<=0){
+   s.aiTimer=rand(.18,.48);
+   let best=null,bd=Infinity;
+   for(const f of food){const d=(f.x-s.x)**2+(f.y-s.y)**2;if(d<bd){bd=d;best=f}}
+   let desired=best?Math.atan2(best.y-s.y,best.x-s.x):s.angle+rand(-1,1);
+   // Anticipate bodies and turn away before contact.
+   for(const other of snakes){if(!other.alive||other===s)continue;for(let i=0;i<other.trail.length;i+=Math.max(3,Math.floor(other.trail.length/18))){const p=other.trail[i],dx=p.x-s.x,dy=p.y-s.y,d=hypot(dx,dy);if(d<95&&d>0){const away=Math.atan2(-dy,-dx);desired=wrap(desired+angleDiff(desired,away)*(1-d/95)*.9)}}}
+   const edge=170;if(s.x<edge)desired=0;if(s.x>WORLD-edge)desired=Math.PI;if(s.y<edge)desired=Math.PI/2;if(s.y>WORLD-edge)desired=-Math.PI/2;
+   s.target=desired;
   }
  }
- const diff=wrapAngle(s.targetAngle-s.angle);s.angle+=clamp(diff,-2.8*dt,2.8*dt);
+ const maxTurn=(s.isPlayer?3.4:2.1)*dt;
+ s.angle=wrap(s.angle+clamp(angleDiff(s.angle,s.target),-maxTurn,maxTurn));
 }
 function move(s,dt){
- s.boost=s.isPlayer?pointer.down:(Math.random()<.008);
- s.speed=s.base*(s.boost&&s.length>12?1.65:1);
- if(s.boost&&s.length>12&&Math.random()<.22){s.length-=.035; if(s.segments.length>8)s.segments.pop()}
- s.x+=Math.cos(s.angle)*s.speed*60*dt;s.y+=Math.sin(s.angle)*s.speed*60*dt;
- s.segments.unshift({x:s.x,y:s.y});
- const wanted=Math.max(12,Math.floor(s.length));while(s.segments.length>wanted)s.segments.pop();
+ s.boost=s.isPlayer?input.boost:(s.len>28&&Math.random()<.018);
+ const speed=s.speed*(s.boost&&s.len>12?1.55:1);
+ if(s.boost&&s.len>12&&Math.random()<dt*7){s.len=Math.max(12,s.len-.16);if(s.trail.length>30)s.trail.splice(-3,3)}
+ const nx=s.x+Math.cos(s.angle)*speed*dt,ny=s.y+Math.sin(s.angle)*speed*dt;
+ s.x=nx;s.y=ny;
+ // Keep trail samples at a fixed world-space distance. This prevents
+ // the snake from changing apparent length with device frame rate.
+ let gap=hypot(s.x-s.trail[0].x,s.y-s.trail[0].y);
+ while(gap>=STEP){
+  const t=STEP/gap,px=s.trail[0].x+(s.x-s.trail[0].x)*t,py=s.trail[0].y+(s.y-s.trail[0].y)*t;
+  s.trail.unshift({x:px,y:py});
+  gap=hypot(s.x-s.trail[0].x,s.y-s.trail[0].y);
+ }
+ const maxPoints=Math.max(24,Math.floor(s.len*STEP/STEP)+2);if(s.trail.length>maxPoints)s.trail.length=maxPoints;
 }
+function kill(s){if(!s.alive)return;s.alive=false;for(let i=0;i<s.trail.length;i+=5){const p=s.trail[i];spawnFood(p.x,p.y,1)}if(s.isPlayer){$("finalLength").textContent=Math.floor(s.len);state="over";$("hud").classList.add("hidden");$("gameover").classList.remove("hidden")}}
 function update(dt){
- for(const s of snakes){if(!s.alive)continue;turn(s,dt);move(s,dt)}
- // food pickup
- for(const s of snakes){if(!s.alive)continue;for(let i=food.length-1;i>=0;i--){if(Math.hypot(food[i].x-s.x,food[i].y-s.y)<15){food.splice(i,1);s.length+=.65;s.score+=1}}}
- while(food.length<FOOD_COUNT)addFood(rand(30,WORLD-30),rand(30,WORLD-30));
- // collisions: head into another snake's body
- for(const s of snakes){if(!s.alive)continue;
-  if(s.x<12||s.y<12||s.x>WORLD-12||s.y>WORLD-12){kill(s);continue}
-  for(const other of snakes){if(!other.alive)continue;for(let i=other===s?12:0;i<other.segments.length;i+=3){if(Math.hypot(s.x-other.segments[i].x,s.y-other.segments[i].y)<10){kill(s);break}}if(!s.alive)break}
+ for(const s of snakes){if(!s.alive)continue;steer(s,dt);move(s,dt)}
+ for(const s of snakes){if(!s.alive)continue;for(let i=food.length-1;i>=0;i--){const f=food[i];if(hypot(f.x-s.x,f.y-s.y)<15){food.splice(i,1);s.len+=.75;s.score++}}}
+ while(food.length<FOOD_TARGET)spawnFood(rand(30,WORLD-30),rand(30,WORLD-30));
+ // Arena boundary and body collision checks at spatially sampled trail points.
+ for(const s of snakes){if(!s.alive)continue;if(s.x<18||s.y<18||s.x>WORLD-18||s.y>WORLD-18){kill(s);continue}
+  for(const other of snakes){if(!other.alive)continue;const start=other===s?Math.floor(85/STEP):0;for(let i=start;i<other.trail.length;i+=4){const p=other.trail[i];if(hypot(s.x-p.x,s.y-p.y)<11){kill(s);break}}if(!s.alive)break}
  }
  snakes=snakes.filter(s=>s.alive||s.isPlayer);
- camera.x+=(player.x-camera.x)*Math.min(1,dt*5);camera.y+=(player.y-camera.y)*Math.min(1,dt*5);
- $("length").textContent=Math.floor(player.length);const sorted=[...snakes].sort((a,b)=>b.length-a.length);$("rank").textContent=sorted.indexOf(player)+1;
- $("leaders").innerHTML=sorted.slice(0,5).map(s=>`<li>${escapeHtml(s.name)} · ${Math.floor(s.length)}</li>`).join("");
+ camera.x+=(player.x-camera.x)*(1-Math.exp(-dt*5.2));camera.y+=(player.y-camera.y)*(1-Math.exp(-dt*5.2));
+ const sorted=[...snakes].sort((a,b)=>b.len-a.len);$("length").textContent=Math.floor(player.len);$("rank").textContent=sorted.indexOf(player)+1;
+ $("leaders").innerHTML=sorted.slice(0,5).map(s=>`<li>${esc(s.name)} · ${Math.floor(s.len)}</li>`).join("");
 }
-function escapeHtml(t){return t.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function kill(s){if(!s.alive)return;s.alive=false;for(let i=0;i<s.segments.length;i+=3)addFood(s.segments[i].x,s.segments[i].y,1);if(s.isPlayer){$("finalLength").textContent=Math.floor(s.length);state="over";$("hud").classList.add("hidden");$("gameover").classList.remove("hidden")}}
-function draw(){
- ctx.clearRect(0,0,W,H);const ox=W/2-camera.x,oy=H/2-camera.y;
- ctx.fillStyle="#091827";ctx.fillRect(0,0,W,H);
- // subtle arena grid
- ctx.save();ctx.translate(ox,oy);ctx.strokeStyle="rgba(104,170,205,.075)";ctx.lineWidth=1;
- const step=80;for(let x=0;x<=WORLD;x+=step){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,WORLD);ctx.stroke()}for(let y=0;y<=WORLD;y+=step){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(WORLD,y);ctx.stroke()}
- ctx.strokeStyle="rgba(89,219,255,.28)";ctx.lineWidth=5;ctx.strokeRect(0,0,WORLD,WORLD);
- // food glow
- for(const f of food){ctx.shadowBlur=12;ctx.shadowColor=f.c;ctx.fillStyle=f.c;ctx.beginPath();ctx.arc(f.x,f.y,f.r,0,Math.PI*2);ctx.fill()}ctx.shadowBlur=0;
- for(const s of snakes)if(s.alive)drawSnake(s);
+function esc(v){return v.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function visible(x,y,margin=80){return x>camera.x-w/2-margin&&x<camera.x+w/2+margin&&y>camera.y-h/2-margin&&y<camera.y+h/2+margin}
+function drawBackground(ox,oy){
+ ctx.fillStyle="#061321";ctx.fillRect(0,0,w,h);
+ const grad=ctx.createRadialGradient(w*.5,h*.48,20,w*.5,h*.5,Math.max(w,h)*.8);grad.addColorStop(0,"#102d43");grad.addColorStop(.58,"#091c2e");grad.addColorStop(1,"#040b16");ctx.fillStyle=grad;ctx.fillRect(0,0,w,h);
+ ctx.save();ctx.translate(ox,oy);
+ const grid=100;ctx.lineWidth=1;ctx.strokeStyle="rgba(105,185,220,.065)";
+ const x0=Math.floor((camera.x-w/2)/grid)*grid,y0=Math.floor((camera.y-h/2)/grid)*grid;
+ for(let x=x0;x<camera.x+w/2+grid;x+=grid){ctx.beginPath();ctx.moveTo(x, camera.y-h/2-100);ctx.lineTo(x,camera.y+h/2+100);ctx.stroke()}
+ for(let y=y0;y<camera.y+h/2+grid;y+=grid){ctx.beginPath();ctx.moveTo(camera.x-w/2-100,y);ctx.lineTo(camera.x+w/2+100,y);ctx.stroke()}
+ ctx.strokeStyle="rgba(77,222,255,.35)";ctx.lineWidth=6;ctx.strokeRect(0,0,WORLD,WORLD);
  ctx.restore();
 }
-function drawSnake(s){
- const colors=skins[s.skin]||skins.neon;
- for(let i=s.segments.length-1;i>=0;i--){const p=s.segments[i],t=i/Math.max(1,s.segments.length-1),r=9*(1-t*.23);ctx.fillStyle=i%2===0?colors[0]:colors[1];ctx.shadowBlur=s.isPlayer?13:7;ctx.shadowColor=colors[0];ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fill()}
- ctx.shadowBlur=0;const h=s.segments[0]||s;ctx.fillStyle="#f5fbff";ctx.beginPath();ctx.arc(h.x,h.y,3.2,0,Math.PI*2);ctx.arc(h.x+Math.cos(s.angle)*5,h.y+Math.sin(s.angle)*5,3.2,0,Math.PI*2);ctx.fill();
- ctx.fillStyle="#06111c";ctx.beginPath();ctx.arc(h.x+Math.cos(s.angle)*6,h.y+Math.sin(s.angle)*6,1.5,0,Math.PI*2);ctx.fill();
+function drawFood(ox,oy,t){
+ for(const f of food){if(!visible(f.x,f.y,15))continue;const x=f.x+ox,y=f.y+oy,r=f.r*(1+.12*Math.sin(t*.002+f.pulse));ctx.save();ctx.shadowBlur=15;ctx.shadowColor=f.color;ctx.fillStyle=f.color;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();ctx.restore();ctx.fillStyle="#ffffff99";ctx.beginPath();ctx.arc(x-r*.28,y-r*.3,r*.25,0,Math.PI*2);ctx.fill()}
 }
-function frame(t){if(state!=="playing")return;const dt=Math.min(.035,(t-last)/1000||.016);last=t;update(dt);draw();raf=requestAnimationFrame(frame)}
-function start(){cancelAnimationFrame(raf);reset();state="playing";$("menu").classList.add("hidden");$("pause").classList.add("hidden");$("gameover").classList.add("hidden");$("hud").classList.remove("hidden");$("touchBoost").classList.remove("hidden");last=performance.now();raf=requestAnimationFrame(frame)}
-function pause(){if(state!=="playing")return;state="paused";cancelAnimationFrame(raf);$("pause").classList.remove("hidden");$("touchBoost").classList.add("hidden")}
-function resume(){if(state!=="paused")return;state="playing";$("pause").classList.add("hidden");$("touchBoost").classList.remove("hidden");last=performance.now();raf=requestAnimationFrame(frame)}
+function smoothPath(points,ox,oy){ctx.beginPath();ctx.moveTo(points[0].x+ox,points[0].y+oy);for(let i=1;i<points.length-1;i++){const mx=(points[i].x+points[i+1].x)/2,my=(points[i].y+points[i+1].y)/2;ctx.quadraticCurveTo(points[i].x+ox,points[i].y+oy,mx+ox,my+oy)}if(points.length>1){const p=points[points.length-1];ctx.lineTo(p.x+ox,p.y+oy)}}
+function drawSnake(s,ox,oy,t){
+ const pts=s.trail;if(pts.length<2)return;const pal=palettes[s.skin]||palettes.aurora;const width=clamp(10+Math.sqrt(s.len)*1.25,12,22);
+ ctx.save();smoothPath(pts,ox,oy);ctx.lineCap="round";ctx.lineJoin="round";
+ ctx.strokeStyle="#020711";ctx.lineWidth=width+7;ctx.shadowColor=pal[0];ctx.shadowBlur= s.isPlayer?24:13;ctx.stroke();
+ const g=ctx.createLinearGradient(pts[0].x+ox-width,pts[0].y+oy,pts[0].x+ox+width,pts[0].y+oy);g.addColorStop(0,pal[1]);g.addColorStop(.48,pal[0]);g.addColorStop(1,pal[2]);
+ ctx.shadowBlur=s.isPlayer?16:9;ctx.strokeStyle=g;ctx.lineWidth=width;ctx.stroke();
+ ctx.shadowBlur=0;smoothPath(pts,ox,oy);ctx.strokeStyle="rgba(255,255,255,.35)";ctx.lineWidth=Math.max(2,width*.16);ctx.stroke();
+ const hx=s.x+ox,hy=s.y+oy,headR=width*.62;
+ ctx.shadowColor=pal[0];ctx.shadowBlur=18;const hg=ctx.createRadialGradient(hx-headR*.3,hy-headR*.4,1,hx,hy,headR*1.3);hg.addColorStop(0,"#ffffff");hg.addColorStop(.22,pal[0]);hg.addColorStop(1,pal[1]);ctx.fillStyle=hg;ctx.beginPath();ctx.arc(hx,hy,headR,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
+ const perp=s.angle+Math.PI/2,forward=s.angle;
+ for(const side of [-1,1]){const ex=hx+Math.cos(forward)*headR*.3+Math.cos(perp)*side*headR*.48,ey=hy+Math.sin(forward)*headR*.3+Math.sin(perp)*side*headR*.48;ctx.fillStyle="#f8ffff";ctx.beginPath();ctx.arc(ex,ey,headR*.29,0,Math.PI*2);ctx.fill();ctx.fillStyle="#06111c";ctx.beginPath();ctx.arc(ex+Math.cos(forward)*2.1,ey+Math.sin(forward)*2.1,headR*.13,0,Math.PI*2);ctx.fill()}
+ ctx.restore();
+}
+function draw(t){const ox=w/2-camera.x,oy=h/2-camera.y;drawBackground(ox,oy);drawFood(ox,oy,t);for(const s of snakes)if(s.alive)drawSnake(s,ox,oy,t)}
+function frame(t){if(state!=="playing")return;const dt=Math.min(.032,Math.max(.001,(t-last)/1000));last=t;update(dt);draw(t);raf=requestAnimationFrame(frame)}
+function start(){cancelAnimationFrame(raf);input.boost=false;reset();state="playing";$("menu").classList.add("hidden");$("pause").classList.add("hidden");$("gameover").classList.add("hidden");$("hud").classList.remove("hidden");last=performance.now();raf=requestAnimationFrame(frame)}
+function pause(){if(state!=="playing")return;state="paused";cancelAnimationFrame(raf);$("pause").classList.remove("hidden")}
+function resume(){if(state!=="paused")return;state="playing";$("pause").classList.add("hidden");last=performance.now();raf=requestAnimationFrame(frame)}
 $("playBtn").onclick=start;$("againBtn").onclick=start;$("pauseBtn").onclick=pause;$("resumeBtn").onclick=resume;
-$("quitBtn").onclick=$("menuBtn").onclick=()=>{state="menu";$("hud").classList.add("hidden");$("pause").classList.add("hidden");$("gameover").classList.add("hidden");$("touchBoost").classList.add("hidden");$("menu").classList.remove("hidden");draw()};
-function setPointer(e){const r=canvas.getBoundingClientRect();pointer.x=e.clientX-r.left;pointer.y=e.clientY-r.top}
-canvas.addEventListener("pointermove",e=>{setPointer(e)});canvas.addEventListener("pointerdown",e=>{setPointer(e);canvas.setPointerCapture?.(e.pointerId)});canvas.addEventListener("pointerup",()=>{});canvas.addEventListener("contextmenu",e=>e.preventDefault());
-$("touchBoost").addEventListener("pointerdown",e=>{e.preventDefault();pointer.down=true;$("touchBoost").setPointerCapture(e.pointerId)});$("touchBoost").addEventListener("pointerup",()=>pointer.down=false);$("touchBoost").addEventListener("pointercancel",()=>pointer.down=false);
-addEventListener("keydown",e=>{if(e.code==="Space"){e.preventDefault();pointer.down=true}if(e.code==="Escape"){if(state==="playing")pause();else if(state==="paused")resume()}});addEventListener("keyup",e=>{if(e.code==="Space")pointer.down=false});
-draw();
+$("quitBtn").onclick=$("menuBtn").onclick=()=>{state="menu";cancelAnimationFrame(raf);$("hud").classList.add("hidden");$("pause").classList.add("hidden");$("gameover").classList.add("hidden");$("menu").classList.remove("hidden");draw(performance.now())};
+function setJoy(e){const r=$("joystick").getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,dx=e.clientX-cx,dy=e.clientY-cy,m=hypot(dx,dy),max=39;const kx=dx/m*Math.min(max,m),ky=dy/m*Math.min(max,m);$("joyKnob").style.transform=`translate(${m?kx:0}px,${m?ky:0}px)`;if(m>5){input.x=dx;input.y=dy;input.active=true}}
+const joy=$("joystick");joy.addEventListener("pointerdown",e=>{e.preventDefault();joy.setPointerCapture(e.pointerId);setJoy(e)});joy.addEventListener("pointermove",e=>{if(e.buttons||e.pressure)setJoy(e)});function releaseJoy(){input.active=false;$("joyKnob").style.transform="translate(0,0)"}joy.addEventListener("pointerup",releaseJoy);joy.addEventListener("pointercancel",releaseJoy);
+const boost=$("boostBtn");boost.addEventListener("pointerdown",e=>{e.preventDefault();boost.setPointerCapture(e.pointerId);input.boost=true});boost.addEventListener("pointerup",()=>input.boost=false);boost.addEventListener("pointercancel",()=>input.boost=false);
+canvas.addEventListener("pointermove",e=>{input.mouseX=e.clientX;input.mouseY=e.clientY});
+addEventListener("keydown",e=>{if(e.code==="Space"){e.preventDefault();input.boost=true}if(e.code==="Escape"){if(state==="playing")pause();else if(state==="paused")resume()}});
+addEventListener("keyup",e=>{if(e.code==="Space")input.boost=false});
+addEventListener("blur",()=>{input.boost=false;releaseJoy()});
+draw(performance.now());
 })();
